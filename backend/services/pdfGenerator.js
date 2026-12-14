@@ -1,4 +1,6 @@
 const fs = require('fs')
+const os = require('os')
+const path = require('path')
 const puppeteer = require('puppeteer-core')
 
 const CANDIDATE_BROWSER_PATHS = [
@@ -19,13 +21,35 @@ const CANDIDATE_BROWSER_PATHS = [
   '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
 ].filter(Boolean)
 
+function resolveCachedPuppeteerChrome() {
+  const cacheDirs = [
+    process.env.PUPPETEER_CACHE_DIR,
+    path.join(os.homedir(), '.cache', 'puppeteer', 'chrome'),
+    '/opt/render/.cache/puppeteer/chrome',
+  ].filter(Boolean)
+
+  for (const dir of cacheDirs) {
+    if (!fs.existsSync(dir)) continue
+    try {
+      const entries = fs.readdirSync(dir).sort().reverse()
+      for (const entry of entries) {
+        const linuxBin = path.join(dir, entry, 'chrome-linux64', 'chrome')
+        if (fs.existsSync(linuxBin)) return linuxBin
+      }
+    } catch {
+      // ignore unreadable cache dir
+    }
+  }
+  return null
+}
+
 function resolveBrowserExecutable() {
   for (const candidate of CANDIDATE_BROWSER_PATHS) {
     if (fs.existsSync(candidate)) {
       return candidate
     }
   }
-  return null
+  return resolveCachedPuppeteerChrome()
 }
 
 /**
