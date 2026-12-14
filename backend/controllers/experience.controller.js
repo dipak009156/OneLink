@@ -2,10 +2,12 @@ const User = require('../models/User')
 const Experience = require('../models/Experience')
 const logger = require('../utils/logger')
 
+const VALID_STATUSES = new Set(['student', 'fresher', 'experience'])
+
 // GET /api/experience
 const getExperience = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })
@@ -22,51 +24,64 @@ const getExperience = async (req, res) => {
 // POST /api/experience
 const saveExperience = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })
     if (!user) return res.status(404).json({ message: 'User not found' })
 
-    const { 
-      currentRole, 
-      company, 
-      yearsOfExp, 
-      degree, 
-      college, 
-      graduationYear, 
-      status, 
+    const {
+      currentRole,
+      company,
+      yearsOfExp,
+      degree,
+      college,
+      graduationYear,
+      status,
       headline,
       cgpa,
       startDate,
       endDate,
       currentlyWorking,
       experienceType,
-      workExperiences
+      workExperiences,
     } = req.body
+
+    const normalizedStatus = VALID_STATUSES.has(status) ? status : 'fresher'
+    const normalizedWork = Array.isArray(workExperiences)
+      ? workExperiences.map((w) => ({
+          currentRole: w?.currentRole ? String(w.currentRole).trim() : '',
+          company: w?.company ? String(w.company).trim() : '',
+          startDate: w?.startDate ? String(w.startDate).trim() : '',
+          endDate: w?.endDate ? String(w.endDate).trim() : '',
+          currentlyWorking: Boolean(w?.currentlyWorking),
+          experienceType: w?.experienceType ? String(w.experienceType).trim() : 'Full-time',
+          description: w?.description ? String(w.description).trim() : '',
+        }))
+      : []
 
     const experience = await Experience.findOneAndUpdate(
       { userId: user._id },
       {
         $set: {
           userId: user._id,
-          currentRole: currentRole?.trim() || '',
-          company: company?.trim() || '',
-          yearsOfExp: yearsOfExp?.trim() || '',
-          degree: degree?.trim() || '',
-          college: college?.trim() || '',
-          graduationYear: graduationYear?.trim() || '',
-          status: status || 'fresher',
-          headline: headline?.trim() || '',
-          cgpa: cgpa?.trim() || '',
-          startDate: startDate?.trim() || '',
-          endDate: endDate?.trim() || '',
-          currentlyWorking: !!currentlyWorking,
-          experienceType: experienceType?.trim() || '',
-          workExperiences: Array.isArray(workExperiences) ? workExperiences : [],
+          currentRole: currentRole ? String(currentRole).trim() : '',
+          company: company ? String(company).trim() : '',
+          yearsOfExp: yearsOfExp ? String(yearsOfExp).trim() : '',
+          degree: degree ? String(degree).trim() : '',
+          college: college ? String(college).trim() : '',
+          graduationYear: graduationYear ? String(graduationYear).trim() : '',
+          status: normalizedStatus,
+          headline: headline ? String(headline).trim() : '',
+          cgpa: cgpa ? String(cgpa).trim() : '',
+          startDate: startDate ? String(startDate).trim() : '',
+          endDate: endDate ? String(endDate).trim() : '',
+          currentlyWorking: Boolean(currentlyWorking),
+          experienceType: experienceType ? String(experienceType).trim() : '',
+          workExperiences: normalizedWork,
         },
       },
-      { new: true, upsert: true }
+      { returnDocument: 'after', upsert: true }
     )
 
     logger.info(`Experience saved for user: ${user.username}`)

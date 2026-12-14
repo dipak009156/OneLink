@@ -5,12 +5,10 @@ const GitHub = require('../models/GitHub')
 const LeetCode = require('../models/LeetCode')
 const logger = require('../utils/logger')
 
-const GITHUB_TOKEN = process.env.GITHUB_TOKEN
-
 // POST /api/platform/connect/github
 const connectGitHub = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })
@@ -22,29 +20,20 @@ const connectGitHub = async (req, res) => {
     }
 
     const trimmedUsername = githubUsername.trim()
-
-    // Save username to profile
-    await Profile.findOneAndUpdate(
-      { userId: user._id },
-      { $set: { githubUsername: trimmedUsername } },
-      { upsert: true }
-    )
-
-    // Fetch user profile from GitHub
+    const token = process.env.GITHUB_TOKEN
     const headers = {
       Accept: 'application/vnd.github.v3+json',
-      ...(GITHUB_TOKEN && { Authorization: `token ${GITHUB_TOKEN}` }),
+      'User-Agent': 'OneLink-Portfolio-App',
+      ...(token && { Authorization: `token ${token}` }),
     }
 
     const [profileRes, reposRes] = await Promise.all([
-      axios.get(`https://api.github.com/users/${trimmedUsername}`, { headers }),
-      axios.get(`https://api.github.com/users/${trimmedUsername}/repos?per_page=100&sort=updated`, { headers }),
+      axios.get(`https://api.github.com/users/${encodeURIComponent(trimmedUsername)}`, { headers, timeout: 10000 }),
+      axios.get(`https://api.github.com/users/${encodeURIComponent(trimmedUsername)}/repos?per_page=100&sort=updated`, { headers, timeout: 10000 }),
     ])
 
     const bio = profileRes.data.bio || ''
-
-    // Extract repos
-    const repos = reposRes.data.map(repo => ({
+    const repos = reposRes.data.map((repo) => ({
       name: repo.name,
       description: repo.description || '',
       language: repo.language || '',
@@ -52,15 +41,14 @@ const connectGitHub = async (req, res) => {
       forks: repo.forks_count || 0,
       url: repo.html_url,
     }))
+    const languages = [...new Set(reposRes.data.map((repo) => repo.language).filter(Boolean))]
 
-    // Extract unique languages
-    const languages = [...new Set(
-      reposRes.data
-        .map(repo => repo.language)
-        .filter(Boolean)
-    )]
+    await Profile.findOneAndUpdate(
+      { userId: user._id },
+      { $set: { githubUsername: trimmedUsername } },
+      { upsert: true }
+    )
 
-    // Upsert GitHub document
     const githubDoc = await GitHub.findOneAndUpdate(
       { userId: user._id },
       {
@@ -73,24 +61,24 @@ const connectGitHub = async (req, res) => {
           lastSynced: new Date(),
         },
       },
-      { new: true, upsert: true }
+      { returnDocument: 'after', upsert: true }
     )
 
     logger.info(`GitHub connected for user: ${user.username} (${trimmedUsername})`)
     return res.status(200).json({ message: 'GitHub connected', github: githubDoc })
   } catch (err) {
-    if (err.response && err.response.status === 404) {
+    if (err.response?.status === 404) {
       return res.status(404).json({ message: 'GitHub user not found' })
     }
     logger.error(`connectGitHub error: ${err.message}`)
-    return res.status(500).json({ message: 'Failed to connect GitHub' })
+    return res.status(502).json({ message: 'Failed to connect GitHub' })
   }
 }
 
 // POST /api/platform/connect/leetcode
 const connectLeetCode = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })
@@ -102,15 +90,6 @@ const connectLeetCode = async (req, res) => {
     }
 
     const trimmedUsername = leetcodeUsername.trim()
-
-    // Save username to profile
-    await Profile.findOneAndUpdate(
-      { userId: user._id },
-      { $set: { leetcodeUsername: trimmedUsername } },
-      { upsert: true }
-    )
-
-    // Fetch directly from LeetCode's GraphQL endpoint
     const graphqlQuery = {
       query: `
         query getUserProfile($username: String!) {
@@ -130,7 +109,8 @@ const connectLeetCode = async (req, res) => {
     const response = await axios.post('https://leetcode.com/graphql/', graphqlQuery, {
       headers: {
         'Content-Type': 'application/json',
-        'Referer': 'https://leetcode.com',
+        Referer: 'https://leetcode.com',
+        'User-Agent': 'OneLink-Portfolio-App',
       },
       timeout: 15000,
     })
@@ -140,13 +120,18 @@ const connectLeetCode = async (req, res) => {
       return res.status(404).json({ message: 'LeetCode user not found' })
     }
 
-    const acStats = matchedUser.submitStatsGlobal.acSubmissionNum
+    const acStats = matchedUser.submitStatsGlobal?.acSubmissionNum || []
     const getCount = (difficulty) => {
-      const entry = acStats.find(s => s.difficulty === difficulty)
+      const entry = acStats.find((s) => s.difficulty === difficulty)
       return entry ? entry.count : 0
     }
 
-    // Upsert LeetCode document
+    await Profile.findOneAndUpdate(
+      { userId: user._id },
+      { $set: { leetcodeUsername: trimmedUsername } },
+      { upsert: true }
+    )
+
     const leetcodeDoc = await LeetCode.findOneAndUpdate(
       { userId: user._id },
       {
@@ -160,24 +145,24 @@ const connectLeetCode = async (req, res) => {
           lastSynced: new Date(),
         },
       },
-      { new: true, upsert: true }
+      { returnDocument: 'after', upsert: true }
     )
 
     logger.info(`LeetCode connected for user: ${user.username} (${trimmedUsername})`)
     return res.status(200).json({ message: 'LeetCode connected', leetcode: leetcodeDoc })
   } catch (err) {
-    if (err.response && err.response.status === 404) {
+    if (err.response?.status === 404) {
       return res.status(404).json({ message: 'LeetCode user not found' })
     }
     logger.error(`connectLeetCode error: ${err.message}`)
-    return res.status(500).json({ message: 'Failed to connect LeetCode' })
+    return res.status(502).json({ message: 'Failed to connect LeetCode' })
   }
 }
 
 // GET /api/platform/stats
 const getStats = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })

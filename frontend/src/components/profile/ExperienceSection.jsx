@@ -15,6 +15,9 @@ const ExperienceSection = ({ experience }) => {
                   <h3 className="text-sm font-medium text-gray-900 dark:text-slate-50">{exp.role}</h3>
                   <p className="text-xs text-gray-500 dark:text-slate-400 mt-1">{exp.company}</p>
                   <p className="text-xs text-violet-600 dark:text-violet-400 mt-1.5 font-medium">{exp.years}</p>
+                  {exp.description && (
+                    <p className="text-xs text-gray-600 dark:text-slate-300 mt-2 leading-relaxed">{exp.description}</p>
+                  )}
                 </div>
               </div>
             </div>

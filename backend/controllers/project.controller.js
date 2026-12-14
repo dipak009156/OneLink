@@ -1,11 +1,22 @@
+const mongoose = require('mongoose')
 const User = require('../models/User')
 const Project = require('../models/Project')
 const logger = require('../utils/logger')
 
+function normalizeTags(tags) {
+  if (Array.isArray(tags)) {
+    return [...new Set(tags.map((t) => String(t).trim()).filter(Boolean))]
+  }
+  if (typeof tags === 'string') {
+    return [...new Set(tags.split(',').map((t) => t.trim()).filter(Boolean))]
+  }
+  return []
+}
+
 // GET /api/projects
 const getProjects = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })
@@ -22,29 +33,28 @@ const getProjects = async (req, res) => {
 // POST /api/projects
 const createProject = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
 
     const user = await User.findOne({ clerkId })
     if (!user) return res.status(404).json({ message: 'User not found' })
 
     const { name, description, liveLink, repoLink, tags, isFeatured } = req.body
-    if (!name || !name.trim()) {
+    if (!name || !String(name).trim()) {
       return res.status(400).json({ message: 'Project name is required' })
     }
 
-    // Set order to be last
     const count = await Project.countDocuments({ userId: user._id })
 
     const project = await Project.create({
       userId: user._id,
-      name: name.trim(),
-      description: description?.trim() || '',
-      liveLink: liveLink?.trim() || '',
-      repoLink: repoLink?.trim() || '',
-      tags: tags || [],
+      name: String(name).trim(),
+      description: description ? String(description).trim() : '',
+      liveLink: liveLink ? String(liveLink).trim() : '',
+      repoLink: repoLink ? String(repoLink).trim() : '',
+      tags: normalizeTags(tags),
       order: count,
-      isFeatured: isFeatured || false,
+      isFeatured: Boolean(isFeatured),
     })
 
     logger.info(`Project created: ${project.name} for user: ${user.username}`)
@@ -58,8 +68,12 @@ const createProject = async (req, res) => {
 // PUT /api/projects/:id
 const updateProject = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid project ID' })
+    }
 
     const user = await User.findOne({ clerkId })
     if (!user) return res.status(404).json({ message: 'User not found' })
@@ -69,13 +83,19 @@ const updateProject = async (req, res) => {
 
     const { name, description, liveLink, repoLink, tags, order, isFeatured } = req.body
 
-    if (name !== undefined) project.name = name.trim()
-    if (description !== undefined) project.description = description.trim()
-    if (liveLink !== undefined) project.liveLink = liveLink.trim()
-    if (repoLink !== undefined) project.repoLink = repoLink.trim()
-    if (tags !== undefined) project.tags = tags
-    if (order !== undefined) project.order = order
-    if (isFeatured !== undefined) project.isFeatured = isFeatured
+    if (name !== undefined) {
+      const trimmed = String(name).trim()
+      if (!trimmed) {
+        return res.status(400).json({ message: 'Project name cannot be empty' })
+      }
+      project.name = trimmed
+    }
+    if (description !== undefined) project.description = String(description).trim()
+    if (liveLink !== undefined) project.liveLink = String(liveLink).trim()
+    if (repoLink !== undefined) project.repoLink = String(repoLink).trim()
+    if (tags !== undefined) project.tags = normalizeTags(tags)
+    if (order !== undefined && Number.isFinite(Number(order))) project.order = Number(order)
+    if (isFeatured !== undefined) project.isFeatured = Boolean(isFeatured)
 
     await project.save()
 
@@ -90,8 +110,12 @@ const updateProject = async (req, res) => {
 // DELETE /api/projects/:id
 const deleteProject = async (req, res) => {
   try {
-    const clerkId = req.auth().userId
+    const clerkId = req.auth?.().userId
     if (!clerkId) return res.status(401).json({ message: 'Unauthorized' })
+
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid project ID' })
+    }
 
     const user = await User.findOne({ clerkId })
     if (!user) return res.status(404).json({ message: 'User not found' })

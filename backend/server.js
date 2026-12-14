@@ -1,13 +1,24 @@
 require('dotenv').config()
-const http = require('http');
+const http = require('http')
 const app = require('./app')
 const logger = require('./utils/logger')
-require('./utils/db.conn')
+const { connectDB } = require('./utils/db.conn')
+const { startKeepAlive } = require('./utils/keepAlive')
 
-const server = http.createServer(app);
-const PORT = process.env.PORT || 3000
+const PORT = process.env.PORT || 4000
 
-server.listen(PORT, () => {
+async function startServer() {
+  try {
+    await connectDB()
+  } catch (err) {
+    logger.error(`Starting HTTP server without active DB connection: ${err.message}`)
+  }
+
+  const server = http.createServer(app)
+  server.listen(PORT, () => {
     logger.info(`Server started on port ${PORT}`)
-})
+    startKeepAlive()
+  })
+}
 
+startServer()

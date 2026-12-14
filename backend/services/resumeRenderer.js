@@ -2,7 +2,6 @@ const fs = require('fs')
 const path = require('path')
 const handlebars = require('handlebars')
 
-// Register a basic 'eq' helper for conditional logic in templates
 handlebars.registerHelper('eq', function (a, b) {
   return a === b
 })
@@ -17,19 +16,19 @@ const renderResume = (data) => {
   const templateHtml = fs.readFileSync(templatePath, 'utf8')
   const template = handlebars.compile(templateHtml)
 
-  const { experience, projects, github, profile } = data
+  const { experience, projects, github, profile, user } = data
 
   const mainExperience = experience[0] || {}
-  
+
   const mainEducation = {
-    degree: mainExperience.degree,
-    college: mainExperience.college,
-    graduationYear: mainExperience.graduationYear
+    degree: mainExperience.degree || '',
+    college: mainExperience.college || '',
+    graduationYear: mainExperience.graduationYear || '',
+    cgpa: mainExperience.cgpa || '',
   }
 
   let jobs = Array.isArray(mainExperience.workExperiences) ? mainExperience.workExperiences : []
-  
-  // Backwards compatibility for single old flat entry
+
   if (jobs.length === 0 && mainExperience.currentRole) {
     jobs = [{
       currentRole: mainExperience.currentRole,
@@ -38,32 +37,50 @@ const renderResume = (data) => {
       endDate: mainExperience.endDate,
       currentlyWorking: mainExperience.currentlyWorking,
       experienceType: mainExperience.experienceType,
-      headline: mainExperience.headline
+      description: mainExperience.headline || '',
     }]
   }
 
-  // 2. Skill Management
-  let allSkills = github.languages || []
-  if (allSkills.length === 0 && projects.length > 0) {
-    const projectTags = new Set()
-    projects.forEach(p => p.tags && p.tags.forEach(t => projectTags.add(t)))
-    allSkills = Array.from(projectTags)
+  // Combine profile skills, GitHub languages, and project tags (deduplicated)
+  const skillSet = new Set()
+  if (Array.isArray(profile?.skills)) {
+    profile.skills.forEach((s) => s && skillSet.add(String(s).trim()))
+  }
+  if (Array.isArray(github?.languages)) {
+    github.languages.forEach((l) => l && skillSet.add(String(l).trim()))
+  }
+  if (Array.isArray(projects)) {
+    projects.forEach((p) => {
+      if (Array.isArray(p.tags)) {
+        p.tags.forEach((t) => t && skillSet.add(String(t).trim()))
+      }
+    })
+  }
+  const allSkills = Array.from(skillSet).slice(0, 15)
+
+  const displayProfile = {
+    ...profile,
+    name: profile?.name || user?.username || 'Developer',
+    title: profile?.title || 'Software Developer',
   }
 
   const renderData = {
     ...data,
+    profile: displayProfile,
     experience: {
-      ...mainEducation, // degree, college, graduationYear
-      jobs: jobs
+      ...mainEducation,
+      jobs,
     },
-    skills: allSkills.slice(0, 15),
+    skills: allSkills,
+    hasSkills: allSkills.length > 0,
     hasJobs: jobs.length > 0,
     hasProjects: projects.length > 0,
-    generatedDate: new Date().toLocaleDateString('en-US', { 
-      month: 'long', 
-      day: 'numeric', 
-      year: 'numeric' 
-    })
+    hasEducation: Boolean(mainEducation.degree || mainEducation.college),
+    generatedDate: new Date().toLocaleDateString('en-US', {
+      month: 'long',
+      day: 'numeric',
+      year: 'numeric',
+    }),
   }
 
   return template(renderData)

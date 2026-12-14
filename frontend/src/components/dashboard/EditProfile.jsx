@@ -1,21 +1,21 @@
 import { useState, useEffect } from 'react'
-import { useAuth, useUser } from '@clerk/clerk-react'
+import { useUser } from '@clerk/clerk-react'
 import api from '../../utils/api'
-import { securePost } from '../../utils/securePost'
 
 const Toggle = ({ value, onChange }) => (
   <button
+    type="button"
     onClick={() => onChange(!value)}
-    className={`relative h-6 w-11 rounded-full transition-colors duration-200 ${value ? 'bg-violet-500' : 'bg-gray-200'}`}
+    className={`relative h-6 w-11 rounded-full transition-colors duration-200 ${value ? 'bg-violet-500' : 'bg-gray-200 dark:bg-slate-700'}`}
+    aria-pressed={value}
   >
-    <span className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl shadow-sm dark:shadow-2xl dark:shadow-black/40 transition-transform duration-200 ${value ? 'translate-x-5' : 'translate-x-0'}`} />
+    <span className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-200 ${value ? 'translate-x-5' : 'translate-x-0'}`} />
   </button>
 )
 
 const EditProfile = ({ refreshStats }) => {
   const { user } = useUser()
-  const { getToken } = useAuth()
-  
+
   const [loading, setLoading] = useState(true)
   const [name, setName] = useState('')
   const [title, setTitle] = useState('')
@@ -27,79 +27,75 @@ const EditProfile = ({ refreshStats }) => {
   const [leetcodeUsername, setLeetcodeUsername] = useState('')
   const [profilePicture, setProfilePicture] = useState('')
   const [linkedin, setLinkedin] = useState('')
+  const [twitter, setTwitter] = useState('')
+  const [portfolio, setPortfolio] = useState('')
   const [isSaving, setIsSaving] = useState(false)
   const [isUploading, setIsUploading] = useState(false)
   const [githubConnecting, setGithubConnecting] = useState(false)
   const [githubStatus, setGithubStatus] = useState(null)
+  const [githubMessage, setGithubMessage] = useState('')
   const [leetcodeConnecting, setLeetcodeConnecting] = useState(false)
   const [leetcodeStatus, setLeetcodeStatus] = useState(null)
+  const [leetcodeMessage, setLeetcodeMessage] = useState('')
+  const [feedback, setFeedback] = useState(null) // { type: 'success' | 'error', text: string }
 
   useEffect(() => {
     const fetchProfileData = async () => {
-      if (!user?.username) return
       try {
-        const res = await api.get(`/api/users/u/${user.username}`)
-        if (res.data?.profile) {
-          const { profile } = res.data
+        const res = await api.get('/api/users/me')
+        const { profile, user: dbUser } = res.data || {}
+        if (profile) {
           setName(profile.name || '')
           setTitle(profile.title || '')
           setSummary(profile.summary || '')
           setLocation(profile.location || '')
-          setSkills(profile.skills && Array.isArray(profile.skills) ? profile.skills.join(', ') : '')
-          setOpenToWork(profile.isOpenToWork || false)
+          setSkills(Array.isArray(profile.skills) ? profile.skills.join(', ') : '')
+          setOpenToWork(Boolean(profile.isOpenToWork))
           setGithubUsername(profile.githubUsername || '')
           setLeetcodeUsername(profile.leetcodeUsername || '')
           setLinkedin(profile.socialLinks?.linkedin || '')
-        }
-
-        if (res.data?.user?.profilePicture) {
-          setProfilePicture(res.data.user.profilePicture)
+          setTwitter(profile.socialLinks?.twitter || '')
+          setPortfolio(profile.socialLinks?.portfolio || '')
         } else {
-          setProfilePicture('')
+          setName(user?.fullName || user?.username || '')
         }
-        
-        if (!res.data?.profile) {
-          // If no profile, prepopulate name from Clerk
-          setName(user.fullName || user.username || '')
-        }
+        setProfilePicture(dbUser?.profilePicture || '')
       } catch (err) {
         console.error('Failed to load profile data:', err)
-        setName(user.fullName || user.username || '')
+        setName(user?.fullName || user?.username || '')
       } finally {
         setLoading(false)
       }
     }
     fetchProfileData()
-  }, [user?.username])
+  }, [user?.fullName, user?.username])
+
+  const showToast = (type, text) => {
+    setFeedback({ type, text })
+    setTimeout(() => setFeedback(null), 3500)
+  }
 
   const handleFileUpload = async (e) => {
-    const file = e.target.files[0]
+    const file = e.target.files?.[0]
     if (!file) return
     if (file.size > 2 * 1024 * 1024) {
-      alert('File size too large. Max 2MB.')
+      showToast('error', 'File size too large. Max 2MB.')
       return
     }
     try {
       setIsUploading(true)
       const formData = new FormData()
       formData.append('profilePicture', file)
-      // File upload uses raw api.post — FormData can't carry sentinelTelemetry JSON
-      const token = await getToken()
-      const res = await api.post('/api/users/profile-picture', formData, {
-        headers: {
-          Authorization: `Bearer ${token}`,
-          'Content-Type': 'multipart/form-data',
-          'x-session-id': window.sentinel?.sessionId || '',
-        }
-      })
+      const res = await api.post('/api/users/profile-picture', formData)
       setProfilePicture(res.data.profilePicture)
-      alert('Photo uploaded successfully!')
-      if (refreshStats) refreshStats()
+      showToast('success', 'Profile photo updated!')
+      refreshStats?.()
     } catch (err) {
       console.error('Upload failed:', err)
-      alert('Failed to upload photo')
+      showToast('error', err.response?.data?.message || 'Failed to upload photo.')
     } finally {
       setIsUploading(false)
+      e.target.value = ''
     }
   }
 
@@ -108,12 +104,15 @@ const EditProfile = ({ refreshStats }) => {
     try {
       setGithubConnecting(true)
       setGithubStatus(null)
-      await securePost('/api/platform/connect/github', { githubUsername: githubUsername.trim() })
+      setGithubMessage('')
+      const res = await api.post('/api/platform/connect/github', { githubUsername: githubUsername.trim() })
       setGithubStatus('success')
-      if (refreshStats) refreshStats()
+      setGithubMessage(`Synced ${res.data.github?.repos?.length || 0} repos`)
+      refreshStats?.()
     } catch (err) {
       console.error('GitHub connect failed:', err)
       setGithubStatus('error')
+      setGithubMessage(err.response?.data?.message || 'GitHub lookup failed')
     } finally {
       setGithubConnecting(false)
     }
@@ -124,12 +123,15 @@ const EditProfile = ({ refreshStats }) => {
     try {
       setLeetcodeConnecting(true)
       setLeetcodeStatus(null)
-      await securePost('/api/platform/connect/leetcode', { leetcodeUsername: leetcodeUsername.trim() })
+      setLeetcodeMessage('')
+      const res = await api.post('/api/platform/connect/leetcode', { leetcodeUsername: leetcodeUsername.trim() })
       setLeetcodeStatus('success')
-      if (refreshStats) refreshStats()
+      setLeetcodeMessage(`Synced ${res.data.leetcode?.totalSolved || 0} solved`)
+      refreshStats?.()
     } catch (err) {
       console.error('LeetCode connect failed:', err)
       setLeetcodeStatus('error')
+      setLeetcodeMessage(err.response?.data?.message || 'LeetCode lookup failed')
     } finally {
       setLeetcodeConnecting(false)
     }
@@ -138,7 +140,7 @@ const EditProfile = ({ refreshStats }) => {
   const handleSave = async () => {
     try {
       setIsSaving(true)
-      await securePost('/api/users/profile', {
+      await api.post('/api/users/profile', {
         name,
         title,
         summary,
@@ -147,46 +149,60 @@ const EditProfile = ({ refreshStats }) => {
         isOpenToWork: openToWork,
         githubUsername,
         leetcodeUsername,
-        socialLinks: { linkedin: linkedin.trim() }
+        socialLinks: {
+          linkedin: linkedin.trim(),
+          twitter: twitter.trim(),
+          portfolio: portfolio.trim(),
+        },
       })
-      alert('Profile saved successfully!')
+      showToast('success', 'Profile saved successfully!')
+      refreshStats?.()
     } catch (err) {
       console.error('Failed to save profile:', err)
-      alert('Failed to save profile')
+      showToast('error', err.response?.data?.message || 'Failed to save profile')
     } finally {
       setIsSaving(false)
     }
   }
 
-  const inputClass = "w-full rounded-lg border border-black/[0.05] dark:border-white/5 bg-gray-50/50 dark:bg-slate-800/50 px-4 py-2.5 text-sm text-gray-900 dark:text-slate-50 transition-all focus:border-violet-300 focus:bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl focus:outline-none focus:ring-2 focus:ring-violet-100"
+  const inputClass = "w-full rounded-lg border border-black/[0.08] dark:border-white/10 bg-gray-50/70 dark:bg-slate-800/60 px-4 py-2.5 text-sm text-gray-900 dark:text-slate-50 transition-all focus:border-violet-400 focus:bg-white dark:focus:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-violet-500/20"
 
-  const initials = name 
-    ? name.substring(0, 2).toUpperCase() 
+  const initials = name
+    ? name.substring(0, 2).toUpperCase()
     : (user?.username ? user.username.substring(0, 2).toUpperCase() : 'U')
 
   if (loading) {
     return (
-      <div className="p-8">
+      <div className="p-6 md:p-8">
         <div className="mb-8">
           <h1 className="text-2xl font-semibold text-gray-900 dark:text-slate-50">Edit Profile</h1>
           <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">Update your portfolio information</p>
         </div>
         <div className="flex items-center justify-center py-16">
-          <div className="h-6 w-6 animate-spin rounded-full border-2 border-violet-500 border-t-transparent"></div>
+          <div className="h-6 w-6 animate-spin rounded-full border-2 border-violet-500 border-t-transparent" />
         </div>
       </div>
     )
   }
 
   return (
-    <div className="p-8">
+    <div className="p-6 md:p-8">
       <div className="mb-8">
         <h1 className="text-2xl font-semibold text-gray-900 dark:text-slate-50">Edit Profile</h1>
         <p className="mt-1 text-sm text-gray-500 dark:text-slate-400">Update your portfolio information</p>
       </div>
 
-      <div className="max-w-2xl space-y-8">
+      {feedback && (
+        <div className={`mb-6 max-w-2xl rounded-xl border px-4 py-3 text-sm font-medium ${
+          feedback.type === 'success'
+            ? 'border-emerald-200 dark:border-emerald-500/30 bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+            : 'border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300'
+        }`}>
+          {feedback.text}
+        </div>
+      )}
 
+      <div className="max-w-2xl space-y-8">
         {/* Profile photo */}
         <div className="rounded-xl border border-black/[0.05] dark:border-white/5 bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl p-6">
           <h2 className="mb-4 text-sm font-medium text-gray-900 dark:text-slate-50">Profile Photo</h2>
@@ -200,19 +216,19 @@ const EditProfile = ({ refreshStats }) => {
                 )}
                 {isUploading && (
                   <div className="absolute inset-0 flex items-center justify-center bg-black/40">
-                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent"></div>
+                    <div className="h-5 w-5 animate-spin rounded-full border-2 border-white border-t-transparent" />
                   </div>
                 )}
               </div>
-              <label 
-                htmlFor="photo-upload" 
-                className="absolute -bottom-1 -right-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-black/[0.1] bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl shadow-sm dark:shadow-2xl dark:shadow-black/40 transition-all hover:bg-gray-50 dark:hover:bg-white/5 dark:bg-slate-800/50 hover:scale-110 active:scale-95"
+              <label
+                htmlFor="photo-upload"
+                className="absolute -bottom-1 -right-1 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full border border-black/[0.1] dark:border-white/10 bg-white dark:bg-slate-800 shadow-sm transition-all hover:bg-gray-50 dark:hover:bg-slate-700 hover:scale-110 active:scale-95"
               >
                 <svg className="h-4 w-4 text-gray-600 dark:text-slate-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"/><circle cx="12" cy="13" r="3"/></svg>
-                <input 
-                  id="photo-upload" 
-                  type="file" 
-                  className="hidden" 
+                <input
+                  id="photo-upload"
+                  type="file"
+                  className="hidden"
                   accept="image/*"
                   onChange={handleFileUpload}
                   disabled={isUploading}
@@ -220,20 +236,21 @@ const EditProfile = ({ refreshStats }) => {
               </label>
             </div>
             <div>
-              <label 
-                htmlFor="photo-upload-btn" 
-                className={`inline-block cursor-pointer rounded-lg border border-black/[0.05] dark:border-white/5 bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl px-4 py-2 text-sm font-medium text-gray-700 dark:text-slate-200 transition-all hover:bg-gray-50 dark:hover:bg-white/5 dark:bg-slate-800/50 active:bg-gray-100 dark:bg-slate-800 ${isUploading ? 'opacity-50 pointer-events-none' : ''}`}
+              <label
+                htmlFor="photo-upload-btn"
+                className={`inline-block cursor-pointer rounded-lg border border-black/[0.08] dark:border-white/10 bg-white dark:bg-slate-800/70 px-4 py-2 text-sm font-medium text-gray-700 dark:text-slate-200 transition-all hover:bg-gray-50 dark:hover:bg-white/10 ${isUploading ? 'opacity-50 pointer-events-none' : ''}`}
               >
                 {isUploading ? 'Uploading...' : 'Upload Photo'}
-                <input 
-                  id="photo-upload-btn" 
-                  type="file" 
-                  className="hidden" 
+                <input
+                  id="photo-upload-btn"
+                  type="file"
+                  className="hidden"
                   accept="image/*"
                   onChange={handleFileUpload}
+                  disabled={isUploading}
                 />
               </label>
-              <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">JPG, PNG or GIF. Max 2MB.</p>
+              <p className="mt-2 text-xs text-gray-500 dark:text-slate-400">JPG, PNG, GIF or WEBP. Max 2MB.</p>
             </div>
           </div>
         </div>
@@ -248,7 +265,7 @@ const EditProfile = ({ refreshStats }) => {
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">Title</label>
-              <input type="text" value={title} onChange={e => setTitle(e.target.value)} className={inputClass} placeholder="Enter title (e.g. Frontend Developer)" />
+              <input type="text" value={title} onChange={e => setTitle(e.target.value)} className={inputClass} placeholder="Enter title (e.g. Full-Stack Developer)" />
             </div>
             <div>
               <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">Summary</label>
@@ -262,9 +279,19 @@ const EditProfile = ({ refreshStats }) => {
               <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">Skills</label>
               <input type="text" value={skills} onChange={e => setSkills(e.target.value)} className={inputClass} placeholder="React, Node.js, Tailwind (comma separated)" />
             </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">LinkedIn URL</label>
+                <input type="url" value={linkedin} onChange={e => setLinkedin(e.target.value)} className={inputClass} placeholder="https://linkedin.com/in/..." />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">Twitter / X URL</label>
+                <input type="url" value={twitter} onChange={e => setTwitter(e.target.value)} className={inputClass} placeholder="https://x.com/..." />
+              </div>
+            </div>
             <div>
-              <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">LinkedIn Profile URL</label>
-              <input type="url" value={linkedin} onChange={e => setLinkedin(e.target.value)} className={inputClass} placeholder="https://linkedin.com/in/yourprofile" />
+              <label className="block text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">Personal Website / Portfolio</label>
+              <input type="url" value={portfolio} onChange={e => setPortfolio(e.target.value)} className={inputClass} placeholder="https://yoursite.dev" />
             </div>
           </div>
         </div>
@@ -292,19 +319,25 @@ const EditProfile = ({ refreshStats }) => {
               <div className="flex gap-3">
                 <input type="text" value={githubUsername} onChange={e => setGithubUsername(e.target.value)} className={`flex-1 ${inputClass}`} placeholder="Enter GitHub username" />
                 <button
+                  type="button"
                   onClick={handleConnectGitHub}
                   disabled={githubConnecting || !githubUsername.trim()}
                   className={`rounded-lg border px-4 py-2.5 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                     githubStatus === 'success'
-                      ? 'border-green-200 bg-green-50 text-green-700'
+                      ? 'border-green-200 dark:border-emerald-500/30 bg-green-50 dark:bg-emerald-500/10 text-green-700 dark:text-emerald-300'
                       : githubStatus === 'error'
-                        ? 'border-red-200 bg-red-50 text-red-700'
-                        : 'border-black/[0.05] dark:border-white/5 bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-white/5'
+                        ? 'border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300'
+                        : 'border-black/[0.08] dark:border-white/10 bg-white dark:bg-slate-800/60 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-white/10'
                   }`}
                 >
                   {githubConnecting ? 'Connecting...' : githubStatus === 'success' ? 'Connected ✓' : githubStatus === 'error' ? 'Failed ✕' : 'Connect'}
                 </button>
               </div>
+              {githubMessage && (
+                <p className={`mt-1.5 text-xs ${githubStatus === 'error' ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  {githubMessage}
+                </p>
+              )}
             </div>
             <div>
               <label className="flex items-center gap-2 text-xs font-medium text-gray-700 dark:text-slate-200 mb-1.5">
@@ -314,33 +347,39 @@ const EditProfile = ({ refreshStats }) => {
               <div className="flex gap-3">
                 <input type="text" value={leetcodeUsername} onChange={e => setLeetcodeUsername(e.target.value)} className={`flex-1 ${inputClass}`} placeholder="Enter LeetCode username" />
                 <button
+                  type="button"
                   onClick={handleConnectLeetCode}
                   disabled={leetcodeConnecting || !leetcodeUsername.trim()}
                   className={`rounded-lg border px-4 py-2.5 text-sm font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
                     leetcodeStatus === 'success'
-                      ? 'border-green-200 bg-green-50 text-green-700'
+                      ? 'border-green-200 dark:border-emerald-500/30 bg-green-50 dark:bg-emerald-500/10 text-green-700 dark:text-emerald-300'
                       : leetcodeStatus === 'error'
-                        ? 'border-red-200 bg-red-50 text-red-700'
-                        : 'border-black/[0.05] dark:border-white/5 bg-white dark:bg-[#0a0f1c]/60 dark:backdrop-blur-xl text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-white/5'
+                        ? 'border-red-200 dark:border-red-500/30 bg-red-50 dark:bg-red-500/10 text-red-700 dark:text-red-300'
+                        : 'border-black/[0.08] dark:border-white/10 bg-white dark:bg-slate-800/60 text-gray-700 dark:text-slate-200 hover:bg-gray-50 dark:hover:bg-white/10'
                   }`}
                 >
                   {leetcodeConnecting ? 'Connecting...' : leetcodeStatus === 'success' ? 'Connected ✓' : leetcodeStatus === 'error' ? 'Failed ✕' : 'Connect'}
                 </button>
               </div>
+              {leetcodeMessage && (
+                <p className={`mt-1.5 text-xs ${leetcodeStatus === 'error' ? 'text-red-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
+                  {leetcodeMessage}
+                </p>
+              )}
             </div>
           </div>
         </div>
 
-      <div className="flex justify-end">
-        <button 
-          onClick={handleSave}
-          disabled={isSaving}
-          className="rounded-lg bg-gradient-to-r from-violet-600 to-purple-600 px-6 py-2.5 text-sm font-medium text-white hover:from-violet-700 hover:to-purple-700 disabled:opacity-70 disabled:cursor-not-allowed"
-        >
-          {isSaving ? 'Saving...' : 'Save Changes'}
-        </button>
-      </div>
-
+        <div className="flex justify-end">
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={isSaving}
+            className="rounded-lg bg-gradient-to-r from-violet-600 to-purple-600 px-6 py-2.5 text-sm font-medium text-white hover:from-violet-700 hover:to-purple-700 disabled:opacity-70 disabled:cursor-not-allowed"
+          >
+            {isSaving ? 'Saving...' : 'Save Changes'}
+          </button>
+        </div>
       </div>
     </div>
   )

@@ -66,7 +66,8 @@ const experienceSchema = new mongoose.Schema(
       startDate: { type: String, trim: true },
       endDate: { type: String, trim: true },
       currentlyWorking: { type: Boolean, default: false },
-      experienceType: { type: String, trim: true }
+      experienceType: { type: String, trim: true },
+      description: { type: String, trim: true }
     }],
   },
   { timestamps: true }

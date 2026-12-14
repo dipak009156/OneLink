@@ -1,15 +1,12 @@
-import { createContext, useContext, useEffect, useState } from 'react'
-
-const ThemeContext = createContext()
+import { useEffect, useState } from 'react'
+import { ThemeContext } from './useTheme'
 
 export const ThemeProvider = ({ children }) => {
   const [theme, setTheme] = useState(() => {
-    // Check local storage first
     const savedTheme = localStorage.getItem('theme')
     if (savedTheme) {
       return savedTheme
     }
-    // Fall back to system preference
     if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
       return 'dark'
     }
@@ -17,14 +14,12 @@ export const ThemeProvider = ({ children }) => {
   })
 
   useEffect(() => {
-    // Update document class based on theme
     const root = window.document.documentElement
     if (theme === 'dark') {
       root.classList.add('dark')
     } else {
       root.classList.remove('dark')
     }
-    // Save to local storage
     localStorage.setItem('theme', theme)
   }, [theme])
 
@@ -37,12 +32,4 @@ export const ThemeProvider = ({ children }) => {
       {children}
     </ThemeContext.Provider>
   )
-}
-
-export const useTheme = () => {
-  const context = useContext(ThemeContext)
-  if (context === undefined) {
-    throw new Error('useTheme must be used within a ThemeProvider')
-  }
-  return context
 }
